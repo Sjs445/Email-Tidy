@@ -82,3 +82,4 @@ mod tests {
     }
 }
 pub mod send;
+pub mod scan;

@@ -7,5 +7,3 @@ edition = "2021"
 
 [dependencies]
 email-tidy-core = { version = "0.1.0", path = "../core" }
-imap = "2.4"
-native-tls = "0.2.18"

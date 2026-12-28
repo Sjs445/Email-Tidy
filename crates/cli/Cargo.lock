@@ -150,14 +150,14 @@ name = "email-tidy-cli"
 version = "0.1.0"
 dependencies = [
  "email-tidy-core",
- "imap",
- "native-tls",
 ]
 
 [[package]]
 name = "email-tidy-core"
 version = "0.1.0"
 dependencies = [
+ "imap",
+ "native-tls",
  "ureq",
 ]
 
