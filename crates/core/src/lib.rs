@@ -81,3 +81,4 @@ mod tests {
         assert_eq!(classify(None, Some(POST)), Action::Unsupported);
     }
 }
+pub mod send;

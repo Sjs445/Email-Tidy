@@ -1,0 +1,11 @@
+[package]
+name = "email-tidy-cli"
+version = "0.1.0"
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[dependencies]
+email-tidy-core = { version = "0.1.0", path = "../core" }
+imap = "2.4"
+native-tls = "0.2.18"
