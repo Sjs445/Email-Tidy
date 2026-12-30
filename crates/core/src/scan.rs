@@ -9,6 +9,8 @@ pub struct Sender {
     pub dkim_pass: bool,
     /// Newest message carrying an unsubscribe header (unix seconds)
     pub last_listed: Option<i64>,
+    /// Messages from this address in the scanned range
+    pub count: u32,
 }
 
 impl Sender {
@@ -55,6 +57,7 @@ fn parse((raw, date): (&[u8], i64)) -> Sender {
         dkim_pass: header(&headers, "Authentication-Results")
             .is_some_and(|v| v.contains("dkim=pass")),
         from,
+        count: 1,
     }
 }
 
@@ -68,12 +71,14 @@ pub fn collect<'a>(messages: impl IntoIterator<Item = (&'a [u8], i64)>) -> Vec<S
             }
             Some(old) => {
                 let newest = old.last_listed.max(sender.last_listed);
+                let count = old.count + 1;
                 if sender.rank() >= old.rank() {
                     sender.last_listed = newest;
                     *old = sender;
                 } else {
                     old.last_listed = newest;
                 }
+                old.count = count;
             }
         }
     }
@@ -88,6 +93,7 @@ pub fn scan_imap(
     password: &str,
     mailbox: &str,
     limit: u32,
+    mut on_progress: impl FnMut(u32, u32),
 ) -> Result<Vec<Sender>, Box<dyn Error>> {
     let tls = native_tls::TlsConnector::new()?;
     let client = imap::connect((host, 993), host, &tls)?;
@@ -99,14 +105,79 @@ pub fn scan_imap(
         return Ok(Vec::new());
     }
     let first = total.saturating_sub(limit.saturating_sub(1)).max(1);
-    let range = format!("{first}:{total}");
-    let messages = session.fetch(range, "(INTERNALDATE BODY.PEEK[HEADER])")?;
-    let senders = collect(messages.iter().filter_map(|m| {
-        let date = m.internal_date().map_or(0, |d| d.timestamp());
-        Some((m.header()?, date))
-    }));
+    // fetch in batches, oldest first, so progress can be reported
+    let wanted = total - first + 1;
+    let mut headers: Vec<(Vec<u8>, i64)> = Vec::new();
+    let mut start = first;
+    while start <= total {
+        let end = start.saturating_add(249).min(total);
+        let range = format!("{start}:{end}");
+        let messages = session.fetch(range, "(INTERNALDATE BODY.PEEK[HEADER])")?;
+        headers.extend(messages.iter().filter_map(|m| {
+            let date = m.internal_date().map_or(0, |d| d.timestamp());
+            Some((m.header()?.to_vec(), date))
+        }));
+        on_progress(end - first + 1, wanted);
+        start = end + 1;
+    }
+    let senders = collect(headers.iter().map(|(raw, date)| (raw.as_slice(), *date)));
     session.logout()?;
     Ok(senders)
+}
+
+/// Moves every inbox message from exactly `address` to the spam folder.
+/// Returns how many were moved. Nothing is sent to the sender.
+pub fn move_to_spam(
+    host: &str,
+    email: &str,
+    password: &str,
+    address: &str,
+) -> Result<usize, Box<dyn Error>> {
+    // the address comes from a mail header, so keep it from altering the command
+    if !address.is_ascii() || address.contains(['"', '\\', '\r', '\n']) {
+        return Err("Can't search for that address".into());
+    }
+    let tls = native_tls::TlsConnector::new()?;
+    let client = imap::connect((host, 993), host, &tls)?;
+    let mut session = client.login(email, password).map_err(|e| e.0)?;
+
+    let spam = session
+        .list(Some(""), Some("*"))?
+        .iter()
+        .find(|name| {
+            name.attributes().iter().any(|a| {
+                matches!(a, imap::types::NameAttribute::Custom(c) if c.eq_ignore_ascii_case("\\Junk"))
+            })
+        })
+        .map_or_else(|| "Bulk".to_string(), |name| name.name().to_string());
+
+    session.select("INBOX")?;
+    let mut found: Vec<u32> = session
+        .uid_search(format!("FROM \"{address}\""))?
+        .into_iter()
+        .collect();
+    found.sort_unstable();
+
+    let mut moved = 0;
+    for batch in found.chunks(200) {
+        // IMAP's FROM search matches substrings, so check each sender exactly
+        let messages = session.uid_fetch(uid_set(batch), "BODY.PEEK[HEADER]")?;
+        let exact: Vec<u32> = messages
+            .iter()
+            .filter(|m| m.header().is_some_and(|h| parse((h, 0)).address == address))
+            .filter_map(|m| m.uid)
+            .collect();
+        if !exact.is_empty() {
+            session.uid_mv(uid_set(&exact), &spam)?;
+            moved += exact.len();
+        }
+    }
+    session.logout()?;
+    Ok(moved)
+}
+
+fn uid_set(uids: &[u32]) -> String {
+    uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",")
 }
 
 #[cfg(test)]
@@ -124,6 +195,7 @@ mod tests {
         let senders = collect([(news, 100), (receipt, 200)]);
 
         assert_eq!(senders.len(), 1);
+        assert_eq!(senders[0].count, 2);
         assert_eq!(senders[0].one_click_url(), Some("https://example.com/u"));
         // a later receipt must not count as more list mail
         assert_eq!(senders[0].last_listed, Some(100));

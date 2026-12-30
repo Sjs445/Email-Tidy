@@ -23,3 +23,11 @@ pub fn one_click(url: &str) -> Result<u16, Box<ureq::Error>> {
     let response = agent.post(url).send_form(&[("List-Unsubscribe", "One-Click")])?;
     Ok(response.status())
 }
+
+/// A short explanation to show the user
+pub fn describe(error: &ureq::Error) -> &'static str {
+    match error {
+        ureq::Error::Status(..) => "Sender rejected the request.",
+        ureq::Error::Transport(_) => "Sender didn't respond. This may be spam.",
+    }
+}
