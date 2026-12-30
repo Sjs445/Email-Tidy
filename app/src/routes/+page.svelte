@@ -2,6 +2,7 @@
   import "@fontsource-variable/instrument-sans";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import { onMount } from "svelte";
 
   type Row = {
@@ -26,6 +27,23 @@
   let limit = $state(500);
   let sort = $state<"count" | "newest" | "name">("count");
   let progress = $state("");
+  let view = $state<"home" | "accounts" | "yahoo">("home");
+
+  async function openSource() {
+    try {
+      await openUrl("https://github.com/Sjs445/Email-Tidy");
+    } catch (e) {
+      status = String(e);
+    }
+  }
+
+  async function openYahooSecurity() {
+    try {
+      await openUrl("https://login.yahoo.com/account/security");
+    } catch (e) {
+      status = String(e);
+    }
+  }
 
   const needsPassword = $derived(!saved || saved !== email || failed);
   const sorted = $derived(
@@ -90,7 +108,7 @@
     status = "";
     progress = "Signing in";
     try {
-      rows = await invoke<Row[]>("scan", { email, password, limit });
+      rows = await invoke<Row[]>("scan", { email, password: password.replace(/\s/g, ""), limit });
       failed = false;
       status = rows.length
         ? `${rows.length} senders you can unsubscribe from`
@@ -149,7 +167,38 @@
 </script>
 
 <main>
-  <h1>Email Tidy</h1>
+  {#if view !== "home"}
+    <h1>Email Tidy</h1>
+  {/if}
+
+  {#if view === "home"}
+    <section class="view home">
+      <h1>Email<br />Tidy</h1>
+      <p class="lead">Take back control of your inbox.</p>
+      <p class="promise">
+        Free and open source. It runs on your device, with no server of ours in between, so your
+        mail is never collected or sold.
+      </p>
+      <button class="primary" onclick={() => (view = "accounts")}>Get started</button>
+      <button class="link" onclick={openSource}>Read the source</button>
+    </section>
+  {:else if view === "accounts"}
+  <div class="view from-left">
+    <button class="link back" onclick={() => (view = "home")}>Back</button>
+    <button class="account" onclick={() => (view = "yahoo")}>
+      Yahoo
+      <span>{saved || "Not signed in"}</span>
+    </button>
+    <button class="account" disabled>
+      Gmail
+      <span>Not available yet</span>
+    </button>
+  </div>
+  {:else}
+  <div class="view from-right">
+  <button class="link back" onclick={() => (view = "accounts")} disabled={scanning}>
+    Switch account
+  </button>
 
   <form onsubmit={scan}>
     <input
@@ -161,6 +210,15 @@
       required
     />
     {#if needsPassword}
+      <div class="help">
+        <p>Yahoo needs an app password, which is separate from your normal one.</p>
+        <button type="button" onclick={openYahooSecurity}>Create app password</button>
+        <ol>
+          <li>Sign in to Yahoo.</li>
+          <li>Under External connections, choose Create app password.</li>
+          <li>Name it Email Tidy, then copy the password and paste it here.</li>
+        </ol>
+      </div>
       <input
         bind:value={password}
         type="password"
@@ -247,6 +305,8 @@
   {#if saved}
     <button class="link" onclick={forget}>Sign out</button>
   {/if}
+  </div>
+  {/if}
 </main>
 
 <style>
@@ -260,6 +320,7 @@
     margin: 0;
   }
   main {
+    overflow-x: clip;
     max-width: 34rem;
     margin: 0 auto;
     padding: calc(env(safe-area-inset-top) + 2.5rem) 1.25rem 3rem;
@@ -390,6 +451,99 @@
   .spam:focus-visible .tip {
     visibility: visible;
   }
+  .view {
+    animation: enter 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .from-left {
+    --from: -1.5rem;
+  }
+  .from-right {
+    --from: 1.5rem;
+  }
+  .help,
+  ul > li {
+    animation: appear 220ms ease-out;
+  }
+  @keyframes enter {
+    from {
+      opacity: 0;
+      transform: translateX(var(--from));
+    }
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+  button {
+    transition:
+      border-color 150ms,
+      background-color 150ms,
+      color 150ms;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .view,
+    .help,
+    ul > li {
+      animation: none;
+    }
+  }
+  .home {
+    --from: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    min-height: 75vh;
+  }
+  .home h1 {
+    margin: 0;
+    font-size: clamp(4rem, 20vw, 7rem);
+    line-height: 0.9;
+  }
+  .lead {
+    margin: 2rem 0 0.75rem;
+    font-size: 1.35rem;
+  }
+  .promise {
+    max-width: 24rem;
+    margin: 0 0 1rem;
+    color: #8a8a8a;
+    line-height: 1.6;
+  }
+  .account {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+    padding: 1.25rem 0;
+    border: 0;
+    border-bottom: 1px solid #1c1c1c;
+    border-radius: 0;
+    font-size: 1.25rem;
+  }
+  .account span {
+    color: #8a8a8a;
+    font-size: 0.85rem;
+  }
+  .account:disabled {
+    border-color: #1c1c1c;
+  }
+  .back {
+    margin: 0 0 1rem;
+  }
+  .help {
+    padding: 1rem 0;
+    color: #8a8a8a;
+    font-size: 0.9rem;
+  }
+  .help button {
+    color: #f2f2f2;
+  }
+  .help ol {
+    padding-left: 1.2rem;
+    line-height: 1.6;
+  }
   .status {
     min-height: 1.5em;
     margin: 2rem 0 0.5rem;
@@ -400,7 +554,7 @@
     padding: 0;
     list-style: none;
   }
-  li {
+  ul > li {
     display: flex;
     align-items: center;
     justify-content: space-between;
