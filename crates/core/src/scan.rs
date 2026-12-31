@@ -14,6 +14,14 @@ pub struct Sender {
 }
 
 impl Sender {
+    /// The unsubscribe web page, for the user to confirm on
+    pub fn page_url(&self) -> Option<&str> {
+        match &self.action {
+            Action::OneClick(url) | Action::OpenPage(url) => Some(url),
+            _ => None,
+        }
+    }
+
     pub fn one_click_url(&self) -> Option<&str> {
         match &self.action {
             Action::OneClick(url) if self.dkim_pass => Some(url),
@@ -108,11 +116,24 @@ pub(crate) fn collect_from<'a>(
     senders
 }
 
+struct XOauth(String);
+
+impl imap::Authenticator for XOauth {
+    type Response = String;
+    fn process(&self, _challenge: &[u8]) -> String {
+        self.0.clone()
+    }
+}
+
 type Session = imap::Session<native_tls::TlsStream<std::net::TcpStream>>;
 
 fn connect(provider: &ImapProvider, email: &str, password: &str) -> Result<Session, Box<dyn Error>> {
     let tls = native_tls::TlsConnector::new()?;
-    let client = imap::connect((provider.host, 993), provider.host, &tls)?;
+    let client = imap::connect((provider.host.as_ref(), 993), provider.host.as_ref(), &tls)?;
+    if provider.xoauth {
+        let auth = XOauth(format!("user={email}\x01auth=Bearer {password}\x01\x01"));
+        return Ok(client.authenticate("XOAUTH2", &auth).map_err(|e| e.0)?);
+    }
     match client.login(email, password) {
         Ok(session) => Ok(session),
         Err((error, client)) => match email.split_once('@') {
@@ -157,7 +178,7 @@ pub fn scan_imap(
     }
     let senders = collect_from(
         headers.iter().map(|(raw, date)| (raw.as_slice(), *date)),
-        provider.dkim_server,
+        provider.dkim_server.as_deref(),
     );
     session.logout()?;
     Ok(senders)

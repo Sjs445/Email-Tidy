@@ -15,7 +15,7 @@ pub trait Mailbox {
 }
 
 pub struct ImapMailbox {
-    pub provider: &'static ImapProvider,
+    pub provider: ImapProvider,
     pub email: String,
     pub password: String,
 }
@@ -26,10 +26,10 @@ impl Mailbox for ImapMailbox {
         limit: u32,
         on_progress: &mut dyn FnMut(u32, u32),
     ) -> Result<Vec<scan::Sender>, MailError> {
-        scan::scan_imap(self.provider, &self.email, &self.password, "INBOX", limit, on_progress)
+        scan::scan_imap(&self.provider, &self.email, &self.password, "INBOX", limit, on_progress)
     }
 
     fn move_to_spam(&mut self, address: &str) -> Result<usize, MailError> {
-        scan::move_to_spam(self.provider, &self.email, &self.password, address)
+        scan::move_to_spam(&self.provider, &self.email, &self.password, address)
     }
 }

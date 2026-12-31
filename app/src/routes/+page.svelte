@@ -11,6 +11,8 @@
     status: "new" | "unsubscribed" | "still-sending";
     count: number;
     last: number;
+    one_click: boolean;
+    needsPage?: boolean;
     result?: string;
     note?: string;
     confirming?: boolean;
@@ -30,22 +32,26 @@
   };
   let providers = $state<Provider[]>([]);
   let current = $state<Provider>();
-  let gmail = $state<Provider>({
-    id: "gmail",
-    name: "Gmail",
-    password_url: "",
-    password_step: "",
-    saved: null,
-  });
+  function extra(id: string, name: string): Provider {
+    return { id, name, password_url: "", password_step: "", saved: null };
+  }
+  let gmail = $state(extra("gmail", "Gmail"));
+  let outlook = $state(extra("outlook", "Outlook"));
+  let other = $state(extra("other", "Other"));
+  let server = $state("");
+  let dkimServer = $state("");
+  let loadError = $state("");
   let signingIn = $state(false);
   let quick = $state(true);
   const isGmail = $derived(current?.id === "gmail");
+  const isOauth = $derived(isGmail || current?.id === "outlook");
+  const isOther = $derived(current?.id === "other");
 
   async function signIn() {
     signingIn = true;
     status = "Finish signing in in your browser";
     try {
-      email = await invoke<string>("gmail_sign_in");
+      email = await invoke<string>("oauth_sign_in", { provider: current!.id });
       current!.saved = email;
       failed = false;
       status = "";
@@ -115,9 +121,11 @@
   async function loadSaved() {
     try {
       providers = await invoke<Provider[]>("providers");
-      gmail.saved = await invoke<string | null>("gmail_saved");
+      for (const account of [gmail, outlook, other]) {
+        account.saved = await invoke<string | null>("saved_email", { provider: account.id });
+      }
     } catch (e) {
-      status = String(e);
+      loadError = String(e);
     }
   }
 
@@ -154,7 +162,7 @@
     status = "";
     progress = "Signing in";
     try {
-      rows = await invoke<Row[]>("scan", { provider: current!.id, email, password: password.replace(/\s/g, ""), limit, quick });
+      rows = await invoke<Row[]>("scan", { provider: current!.id, email, password: password.replace(/\s/g, ""), limit, quick, server, dkimServer });
       failed = false;
       status = rows.length
         ? `${rows.length} senders you can unsubscribe from`
@@ -187,8 +195,21 @@
     try {
       const code = await invoke<number>("unsubscribe", { address: row.address });
       row.result = code >= 200 && code < 300 ? "Requested" : `Not accepted (${code})`;
+      if (code >= 300 && code < 400) {
+        row.result = undefined;
+        row.needsPage = true;
+        row.note = "This sender wants you to confirm on their page.";
+      }
     } catch (e) {
       row.result = undefined;
+      row.note = String(e);
+    }
+  }
+
+  async function openPage(row: Row) {
+    try {
+      await invoke("open_page", { address: row.address });
+    } catch (e) {
       row.note = String(e);
     }
   }
@@ -237,11 +258,13 @@
         <span>{provider.saved ?? "Not signed in"}</span>
       </button>
     {/each}
-    <p class="status">{status}</p>
-    <button class="account" onclick={() => open(gmail)}>
-      Gmail
-      <span>{gmail.saved ?? "Not signed in"}</span>
-    </button>
+    {#each [gmail, outlook, other] as account (account.id)}
+      <button class="account" onclick={() => open(account)}>
+        {account.name}
+        <span>{account.saved ?? "Not signed in"}</span>
+      </button>
+    {/each}
+    <p class="status">{loadError}</p>
   </div>
   {:else}
   <div class="view from-right">
@@ -250,23 +273,28 @@
   </button>
 
   <form onsubmit={scan}>
-    {#if isGmail}
+    {#if isOauth}
       {#if !saved || failed}
         <button type="button" class="primary" onclick={signIn} disabled={signingIn}>
-          Sign in with Google
+          Sign in with {isGmail ? "Google" : "Microsoft"}
         </button>
       {/if}
     {:else}
+    {#if isOther && (!saved || failed)}
+      <input bind:value={server} aria-label="IMAP server" placeholder="IMAP server, e.g. imap.example.com" autocapitalize="off" required />
+      <input bind:value={dkimServer} aria-label="DKIM server name (optional)" placeholder="DKIM server name (optional)" autocapitalize="off" />
+      <p class="help">e.g. mail.example.com, found after "Authentication-Results:" in a raw message. Adding it enables one-click.</p>
+    {/if}
     <input
       bind:value={email}
       type="email"
-      aria-label="{current?.name} email"
-      placeholder="{current?.name} email"
+      aria-label="Email address"
+      placeholder="Email address"
       autocapitalize="off"
       required
     />
     {#if needsPassword}
-      <div class="help">
+      <div class="help" hidden={isOther}>
         <p>{current?.name} needs an app password, which is separate from your normal one.</p>
         <button type="button" onclick={openPasswordPage}>Create app password</button>
         <ol>
@@ -278,8 +306,8 @@
       <input
         bind:value={password}
         type="password"
-        aria-label="App password"
-        placeholder="App password"
+        aria-label={isOther ? "Password" : "App password"}
+        placeholder={isOther ? "Password" : "App password"}
       />
     {/if}
     {/if}
@@ -298,7 +326,7 @@
         <option value={4294967295}>Whole inbox</option>
       </select>
     </label>
-    <button class="primary" disabled={scanning || (isGmail && !saved)}>{scanning ? "Scanning" : "Scan inbox"}</button>
+    <button class="primary" disabled={scanning || (isOauth && !saved)}>{scanning ? "Scanning" : "Scan inbox"}</button>
   </form>
 
   <p class="status" role="status">
@@ -355,10 +383,15 @@
           <span class="tip" aria-hidden="true">Move all their mail to spam. Sends them nothing.</span>
         </button>
         <button
-          onclick={() => unsubscribe(row)}
+          onclick={() => (row.one_click && !row.needsPage ? unsubscribe(row) : openPage(row))}
           disabled={!!row.result || row.status === "unsubscribed"}
         >
-          {row.result ?? (row.status === "unsubscribed" ? "Unsubscribed" : "Unsubscribe")}
+          {row.result ??
+            (row.status === "unsubscribed"
+              ? "Unsubscribed"
+              : row.one_click && !row.needsPage
+                ? "Unsubscribe"
+                : "Open page")}
         </button>
         </div>
       </li>
