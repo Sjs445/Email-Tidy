@@ -10,7 +10,7 @@ Email Tidy reads the headers of the mail in your inbox and looks for the infamou
 * **Move to spam.** For junk you don't trust, move all of a sender's inbox mail to spam without sending them anything.
 * **History.** It remembers what you unsubscribed from and flags senders that are **still sending** more than 2 days later.
 
-Only senders with a verified one-click option are listed for now.
+Senders with a verified one-click option are listed. If a sender redirects instead, you can open their page to confirm.
 
 ## The goal of Email Tidy :heavy_check_mark:
 
@@ -26,14 +26,15 @@ With a closed source email cleaner, you can't check what it does with your inbox
 
 Everything stays on your device:
 
-* Your login, in the system keychain (an app password for Yahoo and iCloud, a sign-in token for Gmail)
+* Your login, in the system keychain (a password or app password, or a sign-in token for Gmail and Outlook)
+* Your server settings, if you use an **Other** account, also in the keychain
 * The addresses you've unsubscribed from and when, in a small history file for each account
 
-Scan results are kept in memory only. Yahoo and iCloud scans download message headers, which include subjects, but nothing from them is saved. Gmail scans request only the sender, unsubscribe and authentication headers. Email Tidy **never** downloads or stores the body of an email.
+Scan results are kept in memory only. Yahoo, iCloud, Outlook and Other scans download message headers, which include subjects, but nothing from them is saved. Gmail scans request only the sender, unsubscribe and authentication headers. Email Tidy **never** downloads or stores the body of an email.
 
 ### What does it connect to?
 
-* Your email provider (and Google sign-in for Gmail)
+* Your email provider (and Google or Microsoft sign-in for Gmail and Outlook)
 * A sender's unsubscribe address, only when you tap **Unsubscribe**. That sender can see your IP address.
 
 Gmail's **Quick scan** asks Google to search your inbox for likely mailing list mail. It's much faster, but may miss some senders.
@@ -45,6 +46,10 @@ Gmail's **Quick scan** asks Google to search your inbox for likely mailing list 
 | Yahoo | Working, with an app password |
 | Gmail | Working, with Google sign-in (desktop only) |
 | iCloud | Experimental and untested |
+| Outlook / Microsoft 365 | Experimental, sign-in works but scanning is untested (desktop only) |
+| Other IMAP servers | Experimental and untested, port 993 only |
+
+For **Other** accounts, one-click needs the DKIM server name: what appears right after `Authentication-Results:` in a raw message. Without it you can open a sender's page or move their mail to spam.
 
 Desktop development happens on Linux. iPhone support is in progress.
 
@@ -57,11 +62,19 @@ sudo apt install libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev \
   libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config
 ```
 
-For Gmail, create a Google Cloud project, enable the Gmail API, add the `gmail.modify` scope and create an OAuth client of type **Desktop app**. While the project is in Testing, add yourself as a test user and expect to sign in again every 7 days. Then set these before building (skip them if you only use Yahoo):
+The sign-in values below are only needed at build time. Don't commit them.
+
+For Gmail, create a Google Cloud project, enable the Gmail API, add the `gmail.modify` scope and create an OAuth client of type **Desktop app**. While the project is in Testing, add yourself as a test user and expect to sign in again every 7 days. Then set these before building (skip them if you don't need Gmail):
 
 ```sh
 export GOOGLE_CLIENT_ID="your-client-id"
 export GOOGLE_CLIENT_SECRET="your-client-secret"
+```
+
+For Outlook, register an app in the [Microsoft Entra admin center](https://entra.microsoft.com) for organizational and personal Microsoft accounts. Add the **Mobile and desktop** redirect `http://localhost` and the delegated `IMAP.AccessAsUser.All`, `offline_access`, `openid` and `email` permissions. No secret is needed:
+
+```sh
+export MICROSOFT_CLIENT_ID="your-application-client-id"
 ```
 
 Run it:
