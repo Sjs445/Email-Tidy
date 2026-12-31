@@ -82,7 +82,9 @@ mod tests {
     }
 }
 pub mod send;
+pub mod gmail;
 pub mod history;
 pub mod mailbox;
+pub mod oauth;
 pub mod provider;
 pub mod scan;

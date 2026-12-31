@@ -30,6 +30,30 @@
   };
   let providers = $state<Provider[]>([]);
   let current = $state<Provider>();
+  let gmail = $state<Provider>({
+    id: "gmail",
+    name: "Gmail",
+    password_url: "",
+    password_step: "",
+    saved: null,
+  });
+  let signingIn = $state(false);
+  const isGmail = $derived(current?.id === "gmail");
+
+  async function signIn() {
+    signingIn = true;
+    status = "Finish signing in in your browser";
+    try {
+      email = await invoke<string>("gmail_sign_in");
+      current!.saved = email;
+      failed = false;
+      status = "";
+    } catch (e) {
+      status = String(e);
+    } finally {
+      signingIn = false;
+    }
+  }
   const saved = $derived(current?.saved ?? "");
 
   function open(provider: Provider) {
@@ -90,6 +114,7 @@
   async function loadSaved() {
     try {
       providers = await invoke<Provider[]>("providers");
+      gmail.saved = await invoke<string | null>("gmail_saved");
     } catch (e) {
       status = String(e);
     }
@@ -212,18 +237,25 @@
       </button>
     {/each}
     <p class="status">{status}</p>
-    <button class="account" disabled>
+    <button class="account" onclick={() => open(gmail)}>
       Gmail
-      <span>Not available yet</span>
+      <span>{gmail.saved ?? "Not signed in"}</span>
     </button>
   </div>
   {:else}
   <div class="view from-right">
-  <button class="link back" onclick={() => (view = "accounts")} disabled={scanning}>
+  <button class="link back" onclick={() => (view = "accounts")} disabled={scanning || signingIn}>
     Switch account
   </button>
 
   <form onsubmit={scan}>
+    {#if isGmail}
+      {#if !saved || failed}
+        <button type="button" class="primary" onclick={signIn} disabled={signingIn}>
+          Sign in with Google
+        </button>
+      {/if}
+    {:else}
     <input
       bind:value={email}
       type="email"
@@ -249,6 +281,7 @@
         placeholder="App password"
       />
     {/if}
+    {/if}
     <label class="option">
       Emails to scan
       <select bind:value={limit} disabled={scanning}>
@@ -258,7 +291,7 @@
         <option value={4294967295}>Whole inbox</option>
       </select>
     </label>
-    <button class="primary" disabled={scanning}>{scanning ? "Scanning" : "Scan inbox"}</button>
+    <button class="primary" disabled={scanning || (isGmail && !saved)}>{scanning ? "Scanning" : "Scan inbox"}</button>
   </form>
 
   <p class="status" role="status">

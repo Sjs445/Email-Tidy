@@ -80,7 +80,7 @@ pub fn collect<'a>(messages: impl IntoIterator<Item = (&'a [u8], i64)>) -> Vec<S
     collect_from(messages, None)
 }
 
-fn collect_from<'a>(
+pub(crate) fn collect_from<'a>(
     messages: impl IntoIterator<Item = (&'a [u8], i64)>,
     dkim_server: Option<&str>,
 ) -> Vec<Sender> {
