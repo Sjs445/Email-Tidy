@@ -34,8 +34,13 @@ fn is_rate_limit(code: u16, body: &str) -> bool {
             .any(|reason| body.contains(reason))
 }
 
+/// Braces mean "either" in Gmail search
+const QUICK_QUERY: &str = "in:inbox {unsubscribe category:promotions}";
+
 pub struct GmailMailbox {
     pub access_token: String,
+    /// Only fetch messages likely to be from mailing lists
+    pub quick: bool,
 }
 
 /// Retries when Google asks us to slow down
@@ -157,7 +162,8 @@ impl Mailbox for GmailMailbox {
         limit: u32,
         on_progress: &mut dyn FnMut(u32, u32),
     ) -> Result<Vec<Sender>, MailError> {
-        let mut ids = self.ids("in:inbox", limit)?;
+        let query = if self.quick { QUICK_QUERY } else { "in:inbox" };
+        let mut ids = self.ids(query, limit)?;
         ids.reverse(); // oldest first
         let mut headers = Vec::with_capacity(ids.len());
         let started = Instant::now();

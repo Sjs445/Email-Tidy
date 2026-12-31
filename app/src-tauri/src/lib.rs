@@ -24,10 +24,15 @@ fn google() -> Result<oauth::Client, String> {
 }
 
 /// Builds the right kind of mailbox for a saved login
-fn open_mailbox(provider: &str, email: String, secret: String) -> Result<Box<dyn Mailbox>, String> {
+fn open_mailbox(
+    provider: &str,
+    email: String,
+    secret: String,
+    quick: bool,
+) -> Result<Box<dyn Mailbox>, String> {
     if provider == "gmail" {
         let access_token = oauth::access_token(google()?, &secret).map_err(|e| e.to_string())?;
-        return Ok(Box::new(GmailMailbox { access_token }));
+        return Ok(Box::new(GmailMailbox { access_token, quick }));
     }
     let provider = find_provider(provider)?;
     Ok(Box::new(ImapMailbox { provider, email, password: secret }))
@@ -42,7 +47,7 @@ async fn gmail_sign_in(app: AppHandle) -> Result<String, String> {
         })
         .map_err(|e| e.to_string())?;
         let refresh = tokens.refresh_token.ok_or("Google didn't keep you signed in")?;
-        let mailbox = GmailMailbox { access_token: tokens.access_token };
+        let mailbox = GmailMailbox { access_token: tokens.access_token, quick: false };
         let email = mailbox.email().map_err(|e| e.to_string())?;
         credentials::save("gmail", &email, &refresh)?;
         Ok(email)
@@ -142,6 +147,7 @@ async fn scan(
     email: String,
     password: String,
     limit: u32,
+    quick: bool,
     app: AppHandle,
     scanned: State<'_, Scanned>,
 ) -> Result<Vec<Row>, String> {
@@ -159,7 +165,7 @@ async fn scan(
                 _ => return Err("Sign in again".to_string()),
             }
         };
-        let mut mailbox = open_mailbox(&id, email.clone(), secret.clone())?;
+        let mut mailbox = open_mailbox(&id, email.clone(), secret.clone(), quick)?;
         let senders = mailbox
             .scan(limit, &mut |done, total| {
                 // a missed progress update is harmless
@@ -246,7 +252,7 @@ async fn report_spam(address: String, scanned: State<'_, Scanned>) -> Result<usi
             Some((saved, secret)) if saved == email => secret,
             _ => return Err("Sign in again".to_string()),
         };
-        let mut mailbox = open_mailbox(&provider, email, secret)?;
+        let mut mailbox = open_mailbox(&provider, email, secret, false)?;
         mailbox.move_to_spam(&address).map_err(|e| e.to_string())
     })
     .await

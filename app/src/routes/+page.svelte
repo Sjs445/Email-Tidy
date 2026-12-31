@@ -38,6 +38,7 @@
     saved: null,
   });
   let signingIn = $state(false);
+  let quick = $state(true);
   const isGmail = $derived(current?.id === "gmail");
 
   async function signIn() {
@@ -153,7 +154,7 @@
     status = "";
     progress = "Signing in";
     try {
-      rows = await invoke<Row[]>("scan", { provider: current!.id, email, password: password.replace(/\s/g, ""), limit });
+      rows = await invoke<Row[]>("scan", { provider: current!.id, email, password: password.replace(/\s/g, ""), limit, quick });
       failed = false;
       status = rows.length
         ? `${rows.length} senders you can unsubscribe from`
@@ -281,6 +282,12 @@
         placeholder="App password"
       />
     {/if}
+    {/if}
+    {#if isGmail}
+      <label class="option">
+        Quick scan (may miss some senders)
+        <input class="check" type="checkbox" bind:checked={quick} disabled={scanning} />
+      </label>
     {/if}
     <label class="option">
       Emails to scan
@@ -444,6 +451,12 @@
     border: 0;
     color: #8a8a8a;
     text-decoration: underline;
+  }
+  input.check {
+    width: 1.1rem;
+    height: 1.1rem;
+    padding: 0;
+    accent-color: #f2f2f2;
   }
   .option {
     display: flex;
