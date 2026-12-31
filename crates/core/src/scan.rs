@@ -1,4 +1,4 @@
-use crate::{classify, Action};
+use crate::{classify, provider::ImapProvider, Action};
 use std::{collections::HashMap, error::Error};
 
 #[derive(Debug)]
@@ -33,7 +33,22 @@ fn header<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
-fn parse((raw, date): (&[u8], i64)) -> Sender {
+/// Reads only the topmost matching header, since a sender can add lower ones
+fn dkim_passed(headers: &str, server: Option<&str>) -> bool {
+    headers
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(key, _)| key.eq_ignore_ascii_case("Authentication-Results"))
+        .map(|(_, value)| value.trim())
+        .find(|value| {
+            server.is_none_or(|server| {
+                value.split(';').next().is_some_and(|id| id.trim().eq_ignore_ascii_case(server))
+            })
+        })
+        .is_some_and(|value| value.contains("dkim=pass"))
+}
+
+fn parse((raw, date): (&[u8], i64), dkim_server: Option<&str>) -> Sender {
     let headers = String::from_utf8_lossy(raw)
         .replace("\r\n ", " ")
         .replace("\r\n\t", " ");
@@ -54,8 +69,7 @@ fn parse((raw, date): (&[u8], i64)) -> Sender {
         address,
         last_listed: (action != Action::Unsupported).then_some(date),
         action,
-        dkim_pass: header(&headers, "Authentication-Results")
-            .is_some_and(|v| v.contains("dkim=pass")),
+        dkim_pass: dkim_passed(&headers, dkim_server),
         from,
         count: 1,
     }
@@ -63,8 +77,15 @@ fn parse((raw, date): (&[u8], i64)) -> Sender {
 
 /// One entry per address. Pass (headers, received time), oldest first.
 pub fn collect<'a>(messages: impl IntoIterator<Item = (&'a [u8], i64)>) -> Vec<Sender> {
+    collect_from(messages, None)
+}
+
+fn collect_from<'a>(
+    messages: impl IntoIterator<Item = (&'a [u8], i64)>,
+    dkim_server: Option<&str>,
+) -> Vec<Sender> {
     let mut senders: HashMap<String, Sender> = HashMap::new();
-    for mut sender in messages.into_iter().map(parse) {
+    for mut sender in messages.into_iter().map(|m| parse(m, dkim_server)) {
         match senders.get_mut(&sender.address) {
             None => {
                 senders.insert(sender.address.clone(), sender);
@@ -87,17 +108,31 @@ pub fn collect<'a>(messages: impl IntoIterator<Item = (&'a [u8], i64)>) -> Vec<S
     senders
 }
 
+type Session = imap::Session<native_tls::TlsStream<std::net::TcpStream>>;
+
+fn connect(provider: &ImapProvider, email: &str, password: &str) -> Result<Session, Box<dyn Error>> {
+    let tls = native_tls::TlsConnector::new()?;
+    let client = imap::connect((provider.host, 993), provider.host, &tls)?;
+    match client.login(email, password) {
+        Ok(session) => Ok(session),
+        Err((error, client)) => match email.split_once('@') {
+            Some((user, _)) if provider.short_login => {
+                Ok(client.login(user, password).map_err(|e| e.0)?)
+            }
+            _ => Err(error.into()),
+        },
+    }
+}
+
 pub fn scan_imap(
-    host: &str,
+    provider: &ImapProvider,
     email: &str,
     password: &str,
     mailbox: &str,
     limit: u32,
     mut on_progress: impl FnMut(u32, u32),
 ) -> Result<Vec<Sender>, Box<dyn Error>> {
-    let tls = native_tls::TlsConnector::new()?;
-    let client = imap::connect((host, 993), host, &tls)?;
-    let mut session = client.login(email, password).map_err(|e| e.0)?;
+    let mut session = connect(provider, email, password)?;
 
     let total = session.examine(mailbox)?.exists;
     if total == 0 {
@@ -120,7 +155,10 @@ pub fn scan_imap(
         on_progress(end - first + 1, wanted);
         start = end + 1;
     }
-    let senders = collect(headers.iter().map(|(raw, date)| (raw.as_slice(), *date)));
+    let senders = collect_from(
+        headers.iter().map(|(raw, date)| (raw.as_slice(), *date)),
+        provider.dkim_server,
+    );
     session.logout()?;
     Ok(senders)
 }
@@ -128,7 +166,7 @@ pub fn scan_imap(
 /// Moves every inbox message from exactly `address` to the spam folder.
 /// Returns how many were moved. Nothing is sent to the sender.
 pub fn move_to_spam(
-    host: &str,
+    provider: &ImapProvider,
     email: &str,
     password: &str,
     address: &str,
@@ -137,9 +175,7 @@ pub fn move_to_spam(
     if !address.is_ascii() || address.contains(['"', '\\', '\r', '\n']) {
         return Err("Can't search for that address".into());
     }
-    let tls = native_tls::TlsConnector::new()?;
-    let client = imap::connect((host, 993), host, &tls)?;
-    let mut session = client.login(email, password).map_err(|e| e.0)?;
+    let mut session = connect(provider, email, password)?;
 
     let spam = session
         .list(Some(""), Some("*"))?
@@ -149,7 +185,7 @@ pub fn move_to_spam(
                 matches!(a, imap::types::NameAttribute::Custom(c) if c.eq_ignore_ascii_case("\\Junk"))
             })
         })
-        .map_or_else(|| "Bulk".to_string(), |name| name.name().to_string());
+        .map_or_else(|| provider.spam_folder.to_string(), |name| name.name().to_string());
 
     session.select("INBOX")?;
     let mut found: Vec<u32> = session
@@ -164,7 +200,7 @@ pub fn move_to_spam(
         let messages = session.uid_fetch(uid_set(batch), "BODY.PEEK[HEADER]")?;
         let exact: Vec<u32> = messages
             .iter()
-            .filter(|m| m.header().is_some_and(|h| parse((h, 0)).address == address))
+            .filter(|m| m.header().is_some_and(|h| parse((h, 0), None).address == address))
             .filter_map(|m| m.uid)
             .collect();
         if !exact.is_empty() {
@@ -183,6 +219,19 @@ fn uid_set(uids: &[u32]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_icloud_dkim_from_the_right_header() {
+        let server = Some("dkim-verifier.icloud.com");
+        let real = "Authentication-Results: bimi.icloud.com; bimi=none\n\
+            Authentication-Results: dkim-verifier.icloud.com; dkim=pass header.d=a.com\n";
+        assert!(dkim_passed(real, server));
+
+        // a line added by the sender sits below Apple's and must not win
+        let forged = "Authentication-Results: dkim-verifier.icloud.com; dkim=none\n\
+            Authentication-Results: dkim-verifier.icloud.com; dkim=pass\n";
+        assert!(!dkim_passed(forged, server));
+    }
 
     #[test]
     fn plain_mail_does_not_hide_a_newsletter() {

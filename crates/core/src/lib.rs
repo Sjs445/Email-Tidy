@@ -83,4 +83,6 @@ mod tests {
 }
 pub mod send;
 pub mod history;
+pub mod mailbox;
+pub mod provider;
 pub mod scan;

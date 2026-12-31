@@ -21,13 +21,34 @@
   let password = $state("");
   let rows = $state<Row[]>([]);
   let status = $state("");
-  let saved = $state("");
+  type Provider = {
+    id: string;
+    name: string;
+    password_url: string;
+    password_step: string;
+    saved: string | null;
+  };
+  let providers = $state<Provider[]>([]);
+  let current = $state<Provider>();
+  const saved = $derived(current?.saved ?? "");
+
+  function open(provider: Provider) {
+    if (current?.id !== provider.id) {
+      rows = [];
+      status = "";
+      password = "";
+      failed = false;
+      email = provider.saved ?? "";
+    }
+    current = provider;
+    view = "account";
+  }
   let scanning = $state(false);
   let failed = $state(false);
   let limit = $state(500);
   let sort = $state<"count" | "newest" | "name">("count");
   let progress = $state("");
-  let view = $state<"home" | "accounts" | "yahoo">("home");
+  let view = $state<"home" | "accounts" | "account">("home");
 
   async function openSource() {
     try {
@@ -37,9 +58,9 @@
     }
   }
 
-  async function openYahooSecurity() {
+  async function openPasswordPage() {
     try {
-      await openUrl("https://login.yahoo.com/account/security");
+      await openUrl(current!.password_url);
     } catch (e) {
       status = String(e);
     }
@@ -68,8 +89,7 @@
 
   async function loadSaved() {
     try {
-      saved = (await invoke<string | null>("saved_email")) ?? "";
-      email = saved;
+      providers = await invoke<Provider[]>("providers");
     } catch (e) {
       status = String(e);
     }
@@ -108,12 +128,12 @@
     status = "";
     progress = "Signing in";
     try {
-      rows = await invoke<Row[]>("scan", { email, password: password.replace(/\s/g, ""), limit });
+      rows = await invoke<Row[]>("scan", { provider: current!.id, email, password: password.replace(/\s/g, ""), limit });
       failed = false;
       status = rows.length
         ? `${rows.length} senders you can unsubscribe from`
         : "No one-click senders found";
-      saved = email;
+      current!.saved = email;
       password = "";
     } catch (e) {
       status = String(e);
@@ -125,8 +145,8 @@
 
   async function forget() {
     try {
-      await invoke("forget_login");
-      saved = "";
+      await invoke("forget_login", { provider: current!.id });
+      current!.saved = null;
       rows = [];
       email = "";
       status = "Signed out";
@@ -185,10 +205,13 @@
   {:else if view === "accounts"}
   <div class="view from-left">
     <button class="link back" onclick={() => (view = "home")}>Back</button>
-    <button class="account" onclick={() => (view = "yahoo")}>
-      Yahoo
-      <span>{saved || "Not signed in"}</span>
-    </button>
+    {#each providers as provider (provider.id)}
+      <button class="account" onclick={() => open(provider)}>
+        {provider.name}
+        <span>{provider.saved ?? "Not signed in"}</span>
+      </button>
+    {/each}
+    <p class="status">{status}</p>
     <button class="account" disabled>
       Gmail
       <span>Not available yet</span>
@@ -204,18 +227,18 @@
     <input
       bind:value={email}
       type="email"
-      aria-label="Yahoo email"
-      placeholder="Yahoo email"
+      aria-label="{current?.name} email"
+      placeholder="{current?.name} email"
       autocapitalize="off"
       required
     />
     {#if needsPassword}
       <div class="help">
-        <p>Yahoo needs an app password, which is separate from your normal one.</p>
-        <button type="button" onclick={openYahooSecurity}>Create app password</button>
+        <p>{current?.name} needs an app password, which is separate from your normal one.</p>
+        <button type="button" onclick={openPasswordPage}>Create app password</button>
         <ol>
-          <li>Sign in to Yahoo.</li>
-          <li>Under External connections, choose Create app password.</li>
+          <li>Sign in to {current?.name}.</li>
+          <li>{current?.password_step}</li>
           <li>Name it Email Tidy, then copy the password and paste it here.</li>
         </ol>
       </div>
