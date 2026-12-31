@@ -1,45 +1,92 @@
 # Email Tidy
 
-An app to tidy up your email inbox :mailbox_with_mail: by unsubscribing from spam for you.
+A small app to tidy up your email inbox :mailbox_with_mail: by unsubscribing from mailing lists for you. It runs on your own device.
 
 ## How does it work?
 
-The app works by scanning through your email inbox for certain keywords to find unsubscribe links and then makes requests to those unsubscribe links. It also checks certain email headers including the infamous List-Unsubscribe email header for unsubscribe links. :link:
+Email Tidy reads the headers of the mail in your inbox and looks for the infamous `List-Unsubscribe` header. :link:
+
+* **One-click unsubscribe.** When a sender supports it and the message passes DKIM, one tap sends the request. No web page, no second "are you sure?" click.
+* **Move to spam.** For junk you don't trust, move all of a sender's inbox mail to spam without sending them anything.
+* **History.** It remembers what you unsubscribed from and flags senders that are **still sending** more than 2 days later.
+
+Only senders with a verified one-click option are listed for now.
 
 ## The goal of Email Tidy :heavy_check_mark:
 
-Email Tidy's mission is to keep unwanted spam out of your inbox to save you valuable time and take back your inbox's freedom. :boom:
+Email Tidy's mission is to keep unwanted mail out of your inbox, save you valuable time and help you take back control of your inbox. :boom:
 
 ## Completely Open Source
 
-Other email cleaning apps are closed source, meaning you have no idea what they are doing with your inbox, possibly selling your private data or even spying on you. Email Tidy is fully open source so you know the app is only performing the function that it needs to in order to unsubscribe you from spam. It will **never** sell your data or store the body of your emails in the system.
+With a closed source email cleaner, you can't check what it does with your inbox. Email Tidy is fully open source, so you can see that it only does what it needs to in order to clean up your mail. There is no Email Tidy server, so your mail is never collected or sold.
 
 ![freedom](https://i.giphy.com/media/v1.Y2lkPTc5MGI3NjExejZjbXhic3piZ3NhY3ZxM211d3c0aGI1bmVvdHBsdHJ5NHZsbjl1aCZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/6901DbEbbm4o0/giphy.gif)
 
 ### What data is stored?
 
-This data is stored on our end in order for you to see which emails are being cleaned out and which ones are not spam:
+Everything stays on your device:
 
-* The sender or from email address
-* The email subject
-* Received email timestamp
-* Unsubscribe links found per email
+* Your login, in the system keychain (an app password for Yahoo and iCloud, a sign-in token for Gmail)
+* The addresses you've unsubscribed from and when, in a small history file for each account
 
-Again, Email Tidy will **never** store any of the body of an email.
+Scan results are kept in memory only. Yahoo and iCloud scans download message headers, which include subjects, but nothing from them is saved. Gmail scans request only the sender, unsubscribe and authentication headers. Email Tidy **never** downloads or stores the body of an email.
+
+### What does it connect to?
+
+* Your email provider (and Google sign-in for Gmail)
+* A sender's unsubscribe address, only when you tap **Unsubscribe**. That sender can see your IP address.
+
+Gmail's **Quick scan** asks Google to search your inbox for likely mailing list mail. It's much faster, but may miss some senders.
+
+## Supported accounts
+
+| Provider | Status |
+| --- | --- |
+| Yahoo | Working, with an app password |
+| Gmail | Working, with Google sign-in (desktop only) |
+| iCloud | Experimental and untested |
+
+Desktop development happens on Linux. iPhone support is in progress.
+
+## Build it yourself :hammer_and_wrench:
+
+You'll need [Rust](https://rustup.rs) and a current LTS of [Node.js](https://nodejs.org). On Ubuntu or Linux Mint:
+
+```sh
+sudo apt install libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev \
+  libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config
+```
+
+For Gmail, create a Google Cloud project, enable the Gmail API, add the `gmail.modify` scope and create an OAuth client of type **Desktop app**. While the project is in Testing, add yourself as a test user and expect to sign in again every 7 days. Then set these before building (skip them if you only use Yahoo):
+
+```sh
+export GOOGLE_CLIENT_ID="your-client-id"
+export GOOGLE_CLIENT_SECRET="your-client-secret"
+```
+
+Run it:
+
+```sh
+cd app
+npm ci
+npm run tauri dev
+```
+
+Run the tests:
+
+```sh
+cargo test --manifest-path crates/core/Cargo.toml
+```
 
 ## Technologies Used :dependabot:
 
-The following technology is used for development of Email Tidy
+* **Rust** :crab: for the mail scanning, unsubscribing and history (`crates/core`)
+* **Tauri** for the desktop and mobile app (`app/src-tauri`)
+* **Svelte** for the interface (`app/src`)
+* A small command line scanner for Yahoo (`crates/cli`)
 
-### Back End
+The original web version (FastAPI, React, PostgreSQL) is tagged `v1-web`. Its code in `backend`, `frontend` and `k8s` is no longer maintained.
 
-* Python :snake: Fastapi as an API router.
-* Postgresql. For database storage.
-* Nginx. As a server proxy
-* Celery. A taskworker for unsubscribing and scanning.
-* Docker and kubernetes for containerization and ease of deployment.
+## License
 
-### Front End
-
-* React. For ease of state management and responsive UI/UX.
-* CSS. Basic styling, nothing too fancy.
+[Mozilla Public License 2.0](LICENSE)
