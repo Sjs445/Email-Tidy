@@ -17,7 +17,12 @@ use tauri_plugin_opener::OpenerExt;
 
 /// Read at build time so the values stay out of the repo
 fn oauth_client(provider: &str) -> Result<oauth::Client, String> {
-    let client = if provider == "gmail" {
+    let client = if cfg!(target_os = "ios") {
+        if provider != "gmail" {
+            return Err("This sign-in isn't available on iPhone yet".into());
+        }
+        option_env!("GOOGLE_IOS_CLIENT_ID").map(oauth::Client::google_ios)
+    } else if provider == "gmail" {
         option_env!("GOOGLE_CLIENT_ID")
             .zip(option_env!("GOOGLE_CLIENT_SECRET"))
             .map(|(id, secret)| oauth::Client::google(id, secret))
@@ -76,6 +81,47 @@ async fn oauth_sign_in(provider: String, app: AppHandle) -> Result<String, Strin
             tokens.email().ok_or("Couldn't read your address")?
         };
         credentials::save(&provider, &email, &refresh)?;
+        Ok(email)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Default)]
+struct PendingSignIn(Mutex<Option<oauth::Pending>>);
+
+#[derive(serde::Serialize)]
+struct IosSignIn {
+    url: String,
+    scheme: String,
+}
+
+/// iPhone, step one: what to show in Apple's sign-in sheet
+#[tauri::command]
+fn ios_sign_in_start(pending: State<'_, PendingSignIn>) -> Result<IosSignIn, String> {
+    let client = oauth_client("gmail")?;
+    let scheme = client.ios_scheme();
+    let started = oauth::begin(client, format!("{scheme}:/oauth2redirect"))
+        .map_err(|e| e.to_string())?;
+    let url = started.url.clone();
+    *pending.0.lock().unwrap() = Some(started);
+    Ok(IosSignIn { url, scheme })
+}
+
+/// iPhone, step two: trade the redirect for tokens
+#[tauri::command]
+async fn ios_sign_in_finish(
+    callback_url: String,
+    pending: State<'_, PendingSignIn>,
+) -> Result<String, String> {
+    let started = pending.0.lock().unwrap().take().ok_or("Start sign-in again")?;
+    spawn_blocking(move || {
+        let tokens = oauth::finish(oauth_client("gmail")?, &started, &callback_url)
+            .map_err(|e| e.to_string())?;
+        let refresh = tokens.refresh_token.ok_or("Sign-in wasn't kept")?;
+        let mailbox = GmailMailbox { access_token: tokens.access_token, quick: false };
+        let email = mailbox.email().map_err(|e| e.to_string())?;
+        credentials::save("gmail", &email, &refresh)?;
         Ok(email)
     })
     .await
@@ -318,7 +364,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(Scanned::default())
-        .invoke_handler(tauri::generate_handler![providers, saved_email, oauth_sign_in, open_page, forget_login, scan, unsubscribe, report_spam])
+        .manage(PendingSignIn::default())
+        .plugin(tauri_plugin_web_auth::init())
+        .invoke_handler(tauri::generate_handler![providers, saved_email, oauth_sign_in, ios_sign_in_start, ios_sign_in_finish, open_page, forget_login, scan, unsubscribe, report_spam])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

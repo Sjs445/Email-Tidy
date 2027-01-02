@@ -37,6 +37,16 @@ impl Client {
         }
     }
 
+    /// Google's iOS clients have no secret and redirect to a custom scheme
+    pub fn google_ios(id: &'static str) -> Self {
+        Client { secret: None, ..Client::google(id, "") }
+    }
+
+    /// The scheme an iOS client redirects to: its ID with the parts reversed
+    pub fn ios_scheme(&self) -> String {
+        self.id.split('.').rev().collect::<Vec<_>>().join(".")
+    }
+
     pub fn microsoft(id: &'static str) -> Self {
         Client {
             id,
@@ -93,16 +103,17 @@ fn token_request(client: Client, form: &[(&str, &str)]) -> Result<Tokens, MailEr
     Ok(serde_json::from_str(&body)?)
 }
 
-/// Opens the consent page and waits up to three minutes for Google to redirect back
-pub fn sign_in(
-    client: Client,
-    open: impl FnOnce(&str) -> Result<(), MailError>,
-) -> Result<Tokens, MailError> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    listener.set_nonblocking(true)?;
-    let redirect = format!("http://{}:{}", client.redirect_host, listener.local_addr()?.port());
-    let (state, verifier) = (random()?, random()?);
+/// A sign-in that is waiting for the browser to come back
+pub struct Pending {
+    pub url: String,
+    redirect: String,
+    state: String,
+    verifier: String,
+}
 
+/// Builds the consent page address
+pub fn begin(client: Client, redirect: String) -> Result<Pending, MailError> {
+    let (state, verifier) = (random()?, random()?);
     let url = ureq::get(client.auth_url)
         .query("client_id", client.id)
         .query("redirect_uri", &redirect)
@@ -114,15 +125,17 @@ pub fn sign_in(
         .query("access_type", "offline")
         .query("prompt", client.prompt)
         .request_url()?;
-    open(url.as_url().as_str())?;
+    let url = url.as_url().as_str().to_string();
+    Ok(Pending { url, redirect, state, verifier })
+}
 
-    let code = wait_for_code(&listener, &state)?;
+fn exchange(client: Client, pending: &Pending, code: &str) -> Result<Tokens, MailError> {
     let tokens = token_request(
         client,
         &[
-            ("code", &code),
-            ("code_verifier", &verifier),
-            ("redirect_uri", &redirect),
+            ("code", code),
+            ("code_verifier", &pending.verifier),
+            ("redirect_uri", &pending.redirect),
             ("grant_type", "authorization_code"),
         ],
     )?;
@@ -131,6 +144,34 @@ pub fn sign_in(
         return Err("Mail access wasn't granted".into());
     }
     Ok(tokens)
+}
+
+/// Finishes a sign-in from the address the browser was redirected to
+pub fn finish(client: Client, pending: &Pending, callback: &str) -> Result<Tokens, MailError> {
+    let code = code_from_callback(callback, &pending.state)?;
+    exchange(client, pending, &code)
+}
+
+fn code_from_callback(callback: &str, state: &str) -> Result<String, MailError> {
+    let query = callback.split_once('?').map_or("", |(_, q)| q);
+    let query = query.split('#').next().unwrap_or_default();
+    parse_redirect(&format!("GET /?{query} "), state)
+        .unwrap_or_else(|| Err("Sign-in response didn't match".into()))
+}
+
+/// Desktop: opens the consent page and waits up to three minutes for the redirect
+pub fn sign_in(
+    client: Client,
+    open: impl FnOnce(&str) -> Result<(), MailError>,
+) -> Result<Tokens, MailError> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    let pending = begin(client, format!("http://{}:{port}", client.redirect_host))?;
+    open(&pending.url)?;
+
+    let code = wait_for_code(&listener, &pending.state)?;
+    exchange(client, &pending, &code)
 }
 
 fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String, MailError> {
@@ -207,6 +248,16 @@ mod tests {
             challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
+    }
+
+    #[test]
+    fn reads_the_ios_callback() {
+        let client = Client::google_ios("123-abc.apps.googleusercontent.com");
+        assert_eq!(client.ios_scheme(), "com.googleusercontent.apps.123-abc");
+        assert!(client.secret.is_none());
+        let callback = "com.googleusercontent.apps.123-abc:/oauth2redirect?state=s&code=c";
+        assert_eq!(code_from_callback(callback, "s").unwrap(), "c");
+        assert!(code_from_callback(callback, "other").is_err());
     }
 
     #[test]

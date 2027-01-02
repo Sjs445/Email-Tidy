@@ -3,6 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { openUrl } from "@tauri-apps/plugin-opener";
+  import { authenticate } from "tauri-plugin-web-auth-api";
   import { onMount } from "svelte";
 
   type Row = {
@@ -47,11 +48,22 @@
   const isOauth = $derived(isGmail || current?.id === "outlook");
   const isOther = $derived(current?.id === "other");
 
+  // iPhone uses Apple's sign-in sheet; desktop uses the browser
+  async function signInOnIphone() {
+    const start = await invoke<{ url: string; scheme: string }>("ios_sign_in_start");
+    const { callbackUrl } = await authenticate({ url: start.url, callbackScheme: start.scheme });
+    return invoke<string>("ios_sign_in_finish", { callbackUrl });
+  }
+
   async function signIn() {
     signingIn = true;
-    status = "Finish signing in in your browser";
+    const onIphone = /iPhone|iPad/.test(navigator.userAgent);
+    status = onIphone ? "Signing in" : "Finish signing in in your browser";
     try {
-      email = await invoke<string>("oauth_sign_in", { provider: current!.id });
+      email =
+        onIphone && isGmail
+          ? await signInOnIphone()
+          : await invoke<string>("oauth_sign_in", { provider: current!.id });
       current!.saved = email;
       failed = false;
       status = "";
