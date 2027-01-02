@@ -10,8 +10,9 @@ use std::{
 };
 
 const API: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
-const HEADERS: [&str; 4] = [
+const HEADERS: [&str; 5] = [
     "From",
+    "Subject",
     "List-Unsubscribe",
     "List-Unsubscribe-Post",
     "Authentication-Results",

@@ -1,8 +1,20 @@
 use crate::{classify, mailbox::Folder, provider::ImapProvider, Action};
 use std::{collections::HashMap, error::Error};
 
+/// How many recent subjects are kept for each sender
+const SUBJECTS: usize = 10;
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Subject {
+    /// Unix seconds
+    pub date: i64,
+    pub text: String,
+}
+
 #[derive(Debug)]
 pub struct Sender {
+    /// Newest first, held in memory only
+    pub subjects: Vec<Subject>,
     pub address: String,
     pub from: String,
     pub action: Action,
@@ -73,7 +85,10 @@ fn parse((raw, date): (&[u8], i64), dkim_server: Option<&str>) -> Sender {
         header(&headers, "List-Unsubscribe-Post"),
     );
 
+    let subject = header(&headers, "Subject").unwrap_or("(no subject)");
+
     Sender {
+        subjects: vec![Subject { date, text: subject.chars().take(300).collect() }],
         address,
         last_listed: (action != Action::Unsupported).then_some(date),
         action,
@@ -101,6 +116,10 @@ pub(crate) fn collect_from<'a>(
             Some(old) => {
                 let newest = old.last_listed.max(sender.last_listed);
                 let count = old.count + 1;
+                // messages arrive oldest first, so the newest goes in front
+                let mut subjects = std::mem::take(&mut old.subjects);
+                subjects.splice(0..0, sender.subjects.iter().cloned());
+                subjects.truncate(SUBJECTS);
                 if sender.rank() >= old.rank() {
                     sender.last_listed = newest;
                     *old = sender;
@@ -108,6 +127,7 @@ pub(crate) fn collect_from<'a>(
                     old.last_listed = newest;
                 }
                 old.count = count;
+                old.subjects = subjects;
             }
         }
     }
@@ -272,6 +292,9 @@ mod tests {
 
         assert_eq!(senders.len(), 1);
         assert_eq!(senders[0].count, 2);
+        // the receipt is newer, so its subject comes first
+        assert_eq!(senders[0].subjects.len(), 2);
+        assert_eq!(senders[0].subjects[0].date, 200);
         assert_eq!(senders[0].one_click_url(), Some("https://example.com/u"));
         // a later receipt must not count as more list mail
         assert_eq!(senders[0].last_listed, Some(100));

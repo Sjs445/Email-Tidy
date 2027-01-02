@@ -30,7 +30,7 @@ Everything stays on your device:
 * Your server settings, if you use an **Other** account, also in the keychain
 * The addresses you've unsubscribed from and when, in a small history file for each account
 
-Scan results are kept in memory only. Yahoo, iCloud, Outlook and Other scans download message headers, which include subjects, but nothing from them is saved. Gmail scans request only the sender, unsubscribe and authentication headers. Email Tidy **never** downloads or stores the body of an email.
+Scan results are kept in memory only. Tap a sender to see recent subjects. Yahoo, iCloud, Outlook and Other scans download message headers, and Gmail scans request only the sender, subject, unsubscribe and authentication headers. Nothing from them is saved. Email Tidy **never** downloads or stores the body of an email.
 
 ### What does it connect to?
 

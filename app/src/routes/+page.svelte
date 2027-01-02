@@ -5,6 +5,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { authenticate } from "tauri-plugin-web-auth-api";
   import { onMount } from "svelte";
+  import { slide } from "svelte/transition";
 
   type Row = {
     address: string;
@@ -13,6 +14,8 @@
     count: number;
     last: number;
     one_click: boolean;
+    subjects: { date: number; text: string }[];
+    open?: boolean;
     needsPage?: boolean;
     result?: string;
     note?: string;
@@ -284,6 +287,15 @@
     }
   }
 
+  // iPhone doesn't focus tapped buttons, so blur can't be relied on to cancel
+  function cancelConfirms(event: PointerEvent) {
+    if ((event.target as Element).closest("button.confirming")) return;
+    for (const row of rows) {
+      row.confirming = false;
+      row.confirmingDelete = false;
+    }
+  }
+
   function trash(row: Row) {
     // first tap asks, second tap moves
     if (!row.confirmingDelete) {
@@ -292,6 +304,15 @@
     }
     row.confirmingDelete = false;
     deleteMail(row);
+  }
+
+  const slideTime = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 220;
+
+  function day(seconds: number) {
+    return new Date(seconds * 1000).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+    });
   }
 
   // only ever runs from a Delete or trash button
@@ -328,6 +349,7 @@
 </script>
 
 <svelte:window
+  onpointerdown={cancelConfirms}
   ontouchstart={touchStart}
   ontouchmove={touchMove}
   ontouchend={touchEnd}
@@ -454,8 +476,8 @@
 
   <ul>
     {#each sorted as row (row.address)}
-      <li>
-        <div class="who">
+      <li class:open={row.open}>
+        <button class="who" aria-expanded={!!row.open} onclick={() => (row.open = !row.open)}>
           <span class="name">{name(row)}</span>
           <span class="address">{row.address}</span>
           <span class="address">{row.count} {row.count === 1 ? "email" : "emails"}</span>
@@ -468,13 +490,13 @@
           {#if row.deleted !== undefined}
             <span class="address">Moved {row.deleted} to Trash</span>
           {/if}
-        </div>
+        </button>
         <div class="actions">
         <button
           class="spam"
           aria-label="Move all mail from this sender to spam"
           onclick={() => reportSpam(row)}
-          onblur={() => (row.confirming = false)}
+          class:confirming={row.confirming}
           disabled={row.moving}
         >
           {#if row.moving}
@@ -492,7 +514,7 @@
           class="spam"
           aria-label="Move all mail from this sender to Trash"
           onclick={() => trash(row)}
-          onblur={() => (row.confirmingDelete = false)}
+          class:confirming={row.confirmingDelete}
           disabled={row.deleting || row.moving}
         >
           {#if row.deleting}
@@ -518,6 +540,17 @@
                 : "Open page")}
         </button>
         </div>
+        {#if row.open}
+          <div class="details" transition:slide={{ duration: slideTime }}>
+            <p class="full">{row.address}</p>
+            {#each row.subjects as subject}
+              <p class="subject">
+                <span>{decode(subject.text)}</span>
+                <time>{day(subject.date)}</time>
+              </p>
+            {/each}
+          </div>
+        {/if}
         {#if row.offerDelete}
           <div class="offer">
             <span>Delete all inbox mail from this address, including any receipts?</span>
@@ -827,10 +860,41 @@
     padding: 1rem 0;
     border-top: 1px solid #1c1c1c;
   }
-  .who {
+  button.who {
     display: grid;
     flex: 1;
     min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    text-align: left;
+    font-size: 1rem;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* grey only while the row is held down */
+  ul > li:has(> .who:active) {
+    background: #161616;
+  }
+  .details {
+    flex-basis: 100%;
+    min-width: 0;
+    font-size: 0.85rem;
+  }
+  .full {
+    margin: 0 0 0.5rem;
+    overflow-wrap: anywhere;
+  }
+  .subject {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    margin: 0;
+    padding: 0.35rem 0;
+    color: #8a8a8a;
+    overflow-wrap: anywhere;
+  }
+  .subject time {
+    flex: none;
   }
   .name,
   .address {

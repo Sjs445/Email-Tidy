@@ -173,6 +173,7 @@ struct Row {
     count: u32,
     last: i64,
     one_click: bool,
+    subjects: Vec<scan::Subject>,
 }
 
 /// Each account has its own history file
@@ -292,6 +293,7 @@ async fn scan(
             count: s.count,
             last: s.last_listed.unwrap_or(0),
             one_click: s.one_click_url().is_some(),
+            subjects: s.subjects.clone(),
         })
         .collect();
     *scanned.0.lock().unwrap() = Account {
