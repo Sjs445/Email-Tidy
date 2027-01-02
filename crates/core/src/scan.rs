@@ -1,4 +1,4 @@
-use crate::{classify, provider::ImapProvider, Action};
+use crate::{classify, mailbox::Folder, provider::ImapProvider, Action};
 use std::{collections::HashMap, error::Error};
 
 #[derive(Debug)]
@@ -184,13 +184,14 @@ pub fn scan_imap(
     Ok(senders)
 }
 
-/// Moves every inbox message from exactly `address` to the spam folder.
+/// Moves every inbox message from exactly `address` to spam or trash.
 /// Returns how many were moved. Nothing is sent to the sender.
-pub fn move_to_spam(
+pub fn move_all(
     provider: &ImapProvider,
     email: &str,
     password: &str,
     address: &str,
+    to: Folder,
 ) -> Result<usize, Box<dyn Error>> {
     // the address comes from a mail header, so keep it from altering the command
     if !address.is_ascii() || address.contains(['"', '\\', '\r', '\n']) {
@@ -198,15 +199,20 @@ pub fn move_to_spam(
     }
     let mut session = connect(provider, email, password)?;
 
-    let spam = session
+    // prefer whatever folder the server itself flags for this purpose
+    let (flag, fallback) = match to {
+        Folder::Spam => ("\\Junk", provider.spam_folder),
+        Folder::Trash => ("\\Trash", provider.trash_folder),
+    };
+    let folder = session
         .list(Some(""), Some("*"))?
         .iter()
         .find(|name| {
             name.attributes().iter().any(|a| {
-                matches!(a, imap::types::NameAttribute::Custom(c) if c.eq_ignore_ascii_case("\\Junk"))
+                matches!(a, imap::types::NameAttribute::Custom(c) if c.eq_ignore_ascii_case(flag))
             })
         })
-        .map_or_else(|| provider.spam_folder.to_string(), |name| name.name().to_string());
+        .map_or_else(|| fallback.to_string(), |name| name.name().to_string());
 
     session.select("INBOX")?;
     let mut found: Vec<u32> = session
@@ -225,7 +231,7 @@ pub fn move_to_spam(
             .filter_map(|m| m.uid)
             .collect();
         if !exact.is_empty() {
-            session.uid_mv(uid_set(&exact), &spam)?;
+            session.uid_mv(uid_set(&exact), &folder)?;
             moved += exact.len();
         }
     }

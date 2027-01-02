@@ -18,6 +18,10 @@
     note?: string;
     confirming?: boolean;
     moving?: boolean;
+    offerDelete?: boolean;
+    deleting?: boolean;
+    deleted?: number;
+    confirmingDelete?: boolean;
   };
 
   let email = $state("");
@@ -264,6 +268,7 @@
         row.needsPage = true;
         row.note = "This sender wants you to confirm on their page.";
       }
+      row.offerDelete = code >= 200 && code < 300;
     } catch (e) {
       row.result = undefined;
       row.note = String(e);
@@ -273,8 +278,33 @@
   async function openPage(row: Row) {
     try {
       await invoke("open_page", { address: row.address });
+      row.offerDelete = true;
     } catch (e) {
       row.note = String(e);
+    }
+  }
+
+  function trash(row: Row) {
+    // first tap asks, second tap moves
+    if (!row.confirmingDelete) {
+      row.confirmingDelete = true;
+      return;
+    }
+    row.confirmingDelete = false;
+    deleteMail(row);
+  }
+
+  // only ever runs from a Delete or trash button
+  async function deleteMail(row: Row) {
+    row.deleting = true;
+    row.note = undefined;
+    try {
+      row.deleted = await invoke<number>("delete_mail", { address: row.address });
+      row.offerDelete = false;
+    } catch (e) {
+      row.note = String(e);
+    } finally {
+      row.deleting = false;
     }
   }
 
@@ -435,6 +465,9 @@
           {#if row.note}
             <span class="warning">{row.note}</span>
           {/if}
+          {#if row.deleted !== undefined}
+            <span class="address">Moved {row.deleted} to Trash</span>
+          {/if}
         </div>
         <div class="actions">
         <button
@@ -449,12 +482,29 @@
           {:else if row.confirming}
             Move to spam?
           {:else}
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-              <path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z" />
-              <path d="M12 8v5M12 16.5v.01" />
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3c.8 4 6 5.8 6 11.5a6 6 0 0 1-12 0c0-2.6 1.1-4.4 2.6-5.9.2 1.7 1 2.7 2.2 3.1C10.3 8.8 10.4 5.6 12 3z" />
             </svg>
           {/if}
           <span class="tip" aria-hidden="true">Move all their mail to spam. Sends them nothing.</span>
+        </button>
+        <button
+          class="spam"
+          aria-label="Move all mail from this sender to Trash"
+          onclick={() => trash(row)}
+          onblur={() => (row.confirmingDelete = false)}
+          disabled={row.deleting || row.moving}
+        >
+          {#if row.deleting}
+            <span class="spinner" aria-hidden="true"></span>
+          {:else if row.confirmingDelete}
+            Move to Trash?
+          {:else}
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 7h16M10 3h4M6 7l1 13h10l1-13M10 11v5M14 11v5" />
+            </svg>
+          {/if}
+          <span class="tip" aria-hidden="true">Move all their mail to Trash. You can recover it.</span>
         </button>
         <button
           onclick={() => (row.one_click && !row.needsPage ? unsubscribe(row) : openPage(row))}
@@ -468,6 +518,15 @@
                 : "Open page")}
         </button>
         </div>
+        {#if row.offerDelete}
+          <div class="offer">
+            <span>Delete all inbox mail from this address, including any receipts?</span>
+            <button onclick={() => deleteMail(row)} disabled={row.deleting}>
+              {row.deleting ? "Deleting" : "Delete"}
+            </button>
+            <button onclick={() => (row.offerDelete = false)} disabled={row.deleting}>Keep</button>
+          </div>
+        {/if}
       </li>
     {/each}
   </ul>
@@ -747,7 +806,20 @@
     padding: 0;
     list-style: none;
   }
+  .offer {
+    display: flex;
+    flex-basis: 100%;
+    align-items: center;
+    gap: 0.5rem;
+    color: #8a8a8a;
+    font-size: 0.85rem;
+    animation: appear 220ms ease-out;
+  }
+  .offer span {
+    flex: 1;
+  }
   ul > li {
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -757,6 +829,7 @@
   }
   .who {
     display: grid;
+    flex: 1;
     min-width: 0;
   }
   .name,

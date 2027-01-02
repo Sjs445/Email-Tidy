@@ -1,6 +1,6 @@
 //! Gmail over its REST API, reading only message headers
 use crate::{
-    mailbox::{MailError, Mailbox},
+    mailbox::{Folder, MailError, Mailbox},
     scan::{self, Sender},
 };
 use serde_json::{json, Value};
@@ -178,7 +178,7 @@ impl Mailbox for GmailMailbox {
         ))
     }
 
-    fn move_to_spam(&mut self, address: &str) -> Result<usize, MailError> {
+    fn move_all(&mut self, address: &str, to: Folder) -> Result<usize, MailError> {
         if address.contains(|c: char| c.is_whitespace() || "\"(){}".contains(c)) {
             return Err("Can't search for that address".into());
         }
@@ -193,11 +193,15 @@ impl Mailbox for GmailMailbox {
                 }
             }
         }
+        let label = match to {
+            Folder::Spam => "SPAM",
+            Folder::Trash => "TRASH",
+        };
         let auth = format!("Bearer {}", self.access_token);
         for batch in exact.chunks(1000) {
             let request = ureq::post(&format!("{API}/messages/batchModify"))
                 .set("Authorization", &auth);
-            let body = json!({ "ids": batch, "addLabelIds": ["SPAM"], "removeLabelIds": ["INBOX"] });
+            let body = json!({ "ids": batch, "addLabelIds": [label], "removeLabelIds": ["INBOX"] });
             send(request, Some(&body))?;
         }
         Ok(exact.len())

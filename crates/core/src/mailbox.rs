@@ -3,6 +3,13 @@ use std::error::Error;
 
 pub type MailError = Box<dyn Error>;
 
+/// Where a sender's mail can be moved. Both are recoverable.
+#[derive(Clone, Copy)]
+pub enum Folder {
+    Spam,
+    Trash,
+}
+
 /// What the app needs from any account, however it connects
 pub trait Mailbox {
     fn scan(
@@ -11,7 +18,8 @@ pub trait Mailbox {
         on_progress: &mut dyn FnMut(u32, u32),
     ) -> Result<Vec<scan::Sender>, MailError>;
 
-    fn move_to_spam(&mut self, address: &str) -> Result<usize, MailError>;
+    /// Moves all inbox mail from exactly this address
+    fn move_all(&mut self, address: &str, to: Folder) -> Result<usize, MailError>;
 }
 
 pub struct ImapMailbox {
@@ -29,7 +37,7 @@ impl Mailbox for ImapMailbox {
         scan::scan_imap(&self.provider, &self.email, &self.password, "INBOX", limit, on_progress)
     }
 
-    fn move_to_spam(&mut self, address: &str) -> Result<usize, MailError> {
-        scan::move_to_spam(&self.provider, &self.email, &self.password, address)
+    fn move_all(&mut self, address: &str, to: Folder) -> Result<usize, MailError> {
+        scan::move_all(&self.provider, &self.email, &self.password, address, to)
     }
 }

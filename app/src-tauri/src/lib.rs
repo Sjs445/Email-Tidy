@@ -4,7 +4,7 @@ use email_tidy_core::{
     gmail::GmailMailbox,
     oauth,
     history::History,
-    mailbox::{ImapMailbox, Mailbox},
+    mailbox::{Folder, ImapMailbox, Mailbox},
     provider::{self, ImapProvider},
     scan, send,
 };
@@ -339,6 +339,15 @@ async fn unsubscribe(
 
 #[tauri::command]
 async fn report_spam(address: String, scanned: State<'_, Scanned>) -> Result<usize, String> {
+    move_mail(address, Folder::Spam, &scanned).await
+}
+
+#[tauri::command]
+async fn delete_mail(address: String, scanned: State<'_, Scanned>) -> Result<usize, String> {
+    move_mail(address, Folder::Trash, &scanned).await
+}
+
+async fn move_mail(address: String, to: Folder, scanned: &Scanned) -> Result<usize, String> {
     // only addresses from the last scan can be acted on
     let (provider, email) = {
         let account = scanned.0.lock().unwrap();
@@ -353,7 +362,7 @@ async fn report_spam(address: String, scanned: State<'_, Scanned>) -> Result<usi
             _ => return Err("Sign in again".to_string()),
         };
         let mut mailbox = open_mailbox(&provider, email, secret, false)?;
-        mailbox.move_to_spam(&address).map_err(|e| e.to_string())
+        mailbox.move_all(&address, to).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -366,7 +375,7 @@ pub fn run() {
         .manage(Scanned::default())
         .manage(PendingSignIn::default())
         .plugin(tauri_plugin_web_auth::init())
-        .invoke_handler(tauri::generate_handler![providers, saved_email, oauth_sign_in, ios_sign_in_start, ios_sign_in_finish, open_page, forget_login, scan, unsubscribe, report_spam])
+        .invoke_handler(tauri::generate_handler![providers, saved_email, oauth_sign_in, ios_sign_in_start, ios_sign_in_finish, open_page, forget_login, scan, unsubscribe, report_spam, delete_mail])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
