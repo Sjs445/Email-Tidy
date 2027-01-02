@@ -23,7 +23,6 @@
     moving?: boolean;
     offerDelete?: boolean;
     deleting?: boolean;
-    deleted?: number;
     confirmingDelete?: boolean;
   };
 
@@ -320,12 +319,12 @@
     row.deleting = true;
     row.note = undefined;
     try {
-      row.deleted = await invoke<number>("delete_mail", { address: row.address });
-      row.offerDelete = false;
+      const moved = await invoke<number>("delete_mail", { address: row.address });
+      rows = rows.filter((r) => r.address !== row.address);
+      status = `Moved ${moved} ${moved === 1 ? "email" : "emails"} from ${row.address} to Trash`;
     } catch (e) {
-      row.note = String(e);
-    } finally {
       row.deleting = false;
+      row.note = String(e);
     }
   }
 
@@ -486,9 +485,6 @@
           {/if}
           {#if row.note}
             <span class="warning">{row.note}</span>
-          {/if}
-          {#if row.deleted !== undefined}
-            <span class="address">Moved {row.deleted} to Trash</span>
           {/if}
         </button>
         <div class="actions">
