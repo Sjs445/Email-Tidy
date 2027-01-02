@@ -129,6 +129,58 @@
     }
   }
 
+  let swipeStart: { x: number; y: number } | undefined;
+  let dragX = $state(0);
+  let dragging = $state(false);
+  // animates the release, both snapping back and sliding off
+  let settling = $state(false);
+
+  function touchStart(event: TouchEvent) {
+    const { clientX: x, clientY: y } = event.touches[0];
+    // only from the left edge, like other iPhone apps
+    const fromEdge = event.touches.length === 1 && x < 48;
+    swipeStart = fromEdge && view !== "home" && !scanning && !signingIn ? { x, y } : undefined;
+  }
+
+  function touchMove(event: TouchEvent) {
+    if (!swipeStart) return;
+    const across = event.touches[0].clientX - swipeStart.x;
+    const down = Math.abs(event.touches[0].clientY - swipeStart.y);
+    // a mostly vertical drag is a scroll, not a swipe
+    if (!dragging && down > Math.max(across, 10)) {
+      swipeStart = undefined;
+      return;
+    }
+    if (!dragging && across < 10) return;
+    dragging = true;
+    dragX = Math.max(0, across);
+  }
+
+  function touchEnd() {
+    if (!swipeStart) return;
+    swipeStart = undefined;
+    dragging = false;
+    settling = true;
+    if (dragX < 90) {
+      dragX = 0; // snaps back
+      setTimeout(() => (settling = false), 200);
+      return;
+    }
+    const target = view === "account" ? "accounts" : "home";
+    dragX = window.innerWidth; // slides the rest of the way off
+    setTimeout(() => {
+      settling = false; // so the next screen doesn't glide back from the right
+      view = target;
+      dragX = 0;
+    }, 200);
+  }
+
+  function touchCancel() {
+    swipeStart = undefined;
+    dragging = false;
+    dragX = 0;
+  }
+
   // Decodes headers such as =?UTF-8?B?...?=
   function decode(text: string) {
     return text
@@ -233,7 +285,17 @@
   }
 </script>
 
-<main>
+<svelte:window
+  ontouchstart={touchStart}
+  ontouchmove={touchMove}
+  ontouchend={touchEnd}
+  ontouchcancel={touchCancel}
+/>
+
+<main
+  class:settling
+  style:transform={dragX ? `translateX(${dragX}px)` : undefined}
+>
   {#if view !== "home"}
     <h1>Email Tidy</h1>
   {/if}
@@ -553,6 +615,12 @@
   .spam:focus-visible .tip {
     visibility: visible;
   }
+  :global(body) {
+    overflow-x: hidden;
+  }
+  main.settling {
+    transition: transform 200ms ease-out;
+  }
   .view {
     animation: enter 260ms cubic-bezier(0.22, 1, 0.36, 1);
   }
@@ -591,7 +659,7 @@
     }
   }
   .home {
-    --from: 0;
+    --from: -1.5rem;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
