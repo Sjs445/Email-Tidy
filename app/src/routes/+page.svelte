@@ -482,6 +482,9 @@
     max-width: 34rem;
     margin: 0 auto;
     padding: calc(env(safe-area-inset-top) + 2.5rem) 1.25rem 3rem;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
   }
   h1 {
     margin: 0 0 2rem;
@@ -536,6 +539,14 @@
     color: #000;
     font-size: 1rem;
     font-weight: 600;
+  }
+  .primary:active:enabled {
+    background: #a8a8a8;
+    transform: scale(0.97);
+    transition: none;
+  }
+  button {
+    -webkit-tap-highlight-color: transparent;
   }
   .primary:disabled {
     background: #222;
